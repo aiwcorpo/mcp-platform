@@ -12,7 +12,8 @@
 #   servers   gateway and the MCP servers that run in this Docker (plain http); nginx answers here under the platform's domain
 #             name, so that a server fetches the gateway's public keys through it
 #   *-stores  a database or Redis and its one client
-#   egress    the broker, the gateway (servers on other hosts) and MCP servers (servers.example.yaml): the way out
+#   egress    the broker, the gateway (servers on other hosts), Keycloak (an external identity provider) and MCP servers
+#             (servers.example.yaml): the way out
 #
 # Closed network: MCP_REGISTRY and MCP_THIRD_PARTY_REGISTRY in the .env file point the images to your registry.
 
@@ -196,6 +197,9 @@ services:
       KC_HTTP_MANAGEMENT_SCHEME: http
       KC_HEALTH_ENABLED: "true"
       KC_LOG_LEVEL: info
+      # Public CAs of the JVM stay trusted; this adds the company CA (init writes the file only when certs/company-ca.crt exists)
+      # for the token and JWKS endpoints of an external identity provider.
+      KC_TRUSTSTORE_PATHS: /trust/company-ca
       MCP_PUBLIC_ORIGIN: ${MCP_PUBLIC_ORIGIN:-https://${MCP_DOMAIN}}
       MCP_ADMIN_USERNAME: ${MCP_ADMIN_USERNAME:-mcp-admin}
       MCP_CLAUDE_CODE_CALLBACK_PORT: ${MCP_CLAUDE_CODE_CALLBACK_PORT:-33418}
@@ -211,11 +215,22 @@ services:
         target: /certs
         read_only: true
         volume: {subpath: pki/certs/keycloak}
+      - type: volume
+        source: secrets
+        target: /trust/company-ca
+        read_only: true
+        volume: {subpath: pki/trust/keycloak}
+    # Like the gateway: keycloak-postgres must not be retried under the host's search domains on egress.
+    dns_search: ["."]
     networks:
       edge:
         aliases: [keycloak.internal]
         ipv4_address: ${MCP_EDGE_PREFIX:-172.16.231}.10
       keycloak-stores: {}
+      # An external identity provider (identity brokering) is called by Keycloak itself: token and JWKS endpoints, not the
+      # browser. Same way out as the broker and the gateway; always on, because the bundle has no switch for a single network
+      # and an overlay file would be needed for every installation that adds a provider later.
+      egress: {}
     healthcheck:
       # The image has no curl; bash /dev/tcp is enough. The realm answering (not only the readiness endpoint, which is up
       # while the import still runs) is what the other services need.

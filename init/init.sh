@@ -136,10 +136,11 @@ trust_stores() {
 
   company=0
   [ -s "$OPERATOR/company-ca.crt" ] && company=1
-  sig="$(cat "$PKI/ca/ca.crt" "$JAVA_HOME/lib/security/cacerts" 2>/dev/null | sha256sum | cut -d' ' -f1)-$company-outbound"
+  sig="$(cat "$PKI/ca/ca.crt" "$JAVA_HOME/lib/security/cacerts" 2>/dev/null | sha256sum | cut -d' ' -f1)-$company-outbound-kc"
   [ "$company" = 1 ] && sig="$sig-$(sha256sum < "$OPERATOR/company-ca.crt" | cut -d' ' -f1)"
   [ -f "$t/truststore.p12" ] && [ "$(cat "$t/signature" 2>/dev/null)" = "$sig" ] && return 0
   [ -f "$t/truststore.p12" ] && needs_restart gateway mcp-credential-broker portal
+  { [ "$company" = 1 ] || [ -f "$t/keycloak/company-ca.pem" ]; } && needs_restart keycloak
 
   work="$(mktemp -d)"
   keytool -importcert -noprompt -alias mcp-internal-ca -file "$PKI/ca/ca.crt" -keystore "$work/truststore.p12" \
@@ -165,6 +166,15 @@ trust_stores() {
     mv "$work/$f" "$t/$f"
     chmod 444 "$t/$f"
   done
+  # Keycloak adds the files of KC_TRUSTSTORE_PATHS to the JVM's public CAs, so for an external identity provider (README, External
+  # identity provider) it needs the company CA alone, as PEM. A directory of its own: the path exists on every start, empty or not.
+  mk "$t/keycloak"
+  chmod 755 "$t/keycloak"
+  rm -f "$t/keycloak/company-ca.pem"
+  if [ "$company" = 1 ]; then
+    cp "$OPERATOR/company-ca.crt" "$t/keycloak/company-ca.pem"
+    chmod 444 "$t/keycloak/company-ca.pem"
+  fi
   # Before 2.0 the broker had one store for both directions, with the company CA in it on request.
   rm -f "$t/broker-truststore.p12"
   printf '%s' "$sig" > "$t/signature"
