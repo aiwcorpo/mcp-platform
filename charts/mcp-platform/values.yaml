@@ -204,9 +204,17 @@ gateway:
     MCP_ADMIN_CLIENT_CNS: mcp-portal-bff
     MCP_ADMIN_AUTHORIZED_PARTY: mcp-portal-bff
     MCP_ADMIN_MFA_ACR_VALUES: mfa
+    # Profile and security settings of gateway 3.0.0, as in compose.yaml. MCP_CONFIRMATION_FLOOR, MCP_CONFIRMATION_DEFAULT,
+    # MCP_CONFIRMATION_USER_CHOICE and MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED are left out on purpose (the starting values of gateway 2.x);
+    # a value in extraEnv also bounds the administrator.
+    MCP_DEPLOYMENT_PROFILE: enterprise
+    MCP_ADMIN_MFA_MAX_AGE_CAP: "300"
+    # Contracts version of the credential broker of this chart.
+    MCP_BROKER_CONTRACTS_VERSION: "8.0.0"
     MCP_TLS_KEYSTORE: /certs/own/keystore.p12
     MCP_TLS_TRUSTSTORE: /certs/trust/truststore.p12
     MCP_INTERNAL_JWT_KEYS_FILE: /secrets/gateway/env/internal-jwt.jwks
+  # Foreign MCP servers need MCP_CONNECTOR_URL here (https, a connector you run; the chart does not deploy one).
   extraEnv: []
   # Derived: MCP_PUBLIC_URL, MCP_OIDC_ISSUER, MCP_OIDC_JWKS_URI, MCP_OIDC_TOKEN_URI, MCP_OIDC_AUTHORIZATION_SERVER, MCP_DB_URL,
   # MCP_DB_USER, MCP_REDIS_HOST, MCP_REDIS_PORT, MCP_REDIS_USER, MCP_BROKER_URL, MCP_SERVER_TRUSTED_CAS.
