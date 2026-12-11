@@ -378,7 +378,7 @@ services:
   # keys) and the checks of its configuration, including a request for the keys of the identity provider.
   gateway-init:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-2.1.0@sha256:f7c86baeeb95018cc0de42556bc97c2bd3d3fc6b14cf21df6c54788cde29faea}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-3.0.0-SNAPSHOT}
     command: ["init", "/secrets"]
     restart: "no"
     tmpfs: ["/tmp"]
@@ -497,7 +497,7 @@ services:
 
   gateway:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-2.1.0@sha256:f7c86baeeb95018cc0de42556bc97c2bd3d3fc6b14cf21df6c54788cde29faea}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-3.0.0-SNAPSHOT}
     mem_limit: ${GATEWAY_MEM_LIMIT:-2g}
     environment: *gateway-env
     # No search domains of the host: while a store container is down, the glibc resolver would retry postgres and redis under
@@ -581,7 +581,7 @@ services:
 
   mcp-credential-broker:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-credential-broker:${MCP_BROKER_VERSION:-2.2.0@sha256:10eba985d96bc20117abc655a8aed36a21824abf91a8048ade948a63f4e7ebb0}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-credential-broker:${MCP_BROKER_VERSION:-3.0.0-SNAPSHOT}
     mem_limit: ${BROKER_MEM_LIMIT:-1g}
     # Like the gateway: broker-redis and broker-postgres must not be retried under the host's search domains on egress.
     dns_search: ["."]
@@ -646,7 +646,7 @@ services:
   # The single-container "portal" image: the BFF with the single-page application inside.
   portal:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-portal:${MCP_PORTAL_VERSION:-2.2.0@sha256:5f915e71cef2dda4aa61db67d1079eec958db709ad45ec1546a70f0254f47644}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-portal:${MCP_PORTAL_VERSION:-3.0.0-SNAPSHOT}
     mem_limit: ${PORTAL_MEM_LIMIT:-1g}
     environment:
       <<: *java-env

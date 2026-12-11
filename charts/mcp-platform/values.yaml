@@ -156,7 +156,7 @@ gateway:
   image:
     repository: aiwcorpo/mcp-gateway
     # Compose: MCP_GATEWAY_VERSION.
-    version: 2.1.0@sha256:f7c86baeeb95018cc0de42556bc97c2bd3d3fc6b14cf21df6c54788cde29faea
+    version: 3.0.0-SNAPSHOT
   imagePullPolicy: IfNotPresent
   runAsUser: 999
   # Used while autoscaling is off. The gateway keeps its state in PostgreSQL and Redis and every instance needs the same secret
@@ -230,7 +230,7 @@ broker:
   image:
     repository: aiwcorpo/mcp-credential-broker
     # Compose: MCP_BROKER_VERSION.
-    version: 2.2.0@sha256:10eba985d96bc20117abc655a8aed36a21824abf91a8048ade948a63f4e7ebb0
+    version: 3.0.0-SNAPSHOT
   imagePullPolicy: IfNotPresent
   runAsUser: 100
   # One instance, as in compose.yaml; the broker is not exercised with several here.
@@ -274,7 +274,7 @@ portal:
   image:
     repository: aiwcorpo/mcp-portal
     # Compose: MCP_PORTAL_VERSION.
-    version: 2.2.0@sha256:5f915e71cef2dda4aa61db67d1079eec958db709ad45ec1546a70f0254f47644
+    version: 3.0.0-SNAPSHOT
   imagePullPolicy: IfNotPresent
   runAsUser: 10001
   # One instance: login sessions live in the BFF's memory.
