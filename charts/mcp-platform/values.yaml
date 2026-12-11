@@ -37,6 +37,8 @@ keycloak:
   # Derives MCP_OIDC_JWKS_URI and MCP_OIDC_TOKEN_URI (gateway), MCP_OIDC_JWKS_URI and BROKER_BFFTOKEN_TOKENURL (broker),
   # PORTAL_OIDC_TOKEN_URI, PORTAL_OIDC_JWK_SET_URI, PORTAL_OIDC_USER_INFO_URI and PORTAL_OIDC_END_SESSION_URI (portal).
   internalBaseUrl: ""
+  # Brokering an external identity provider is configured on this Keycloak, not here: the chart creates no Keycloak pod and no
+  # egress policy. Compose gives Keycloak the egress network and KC_TRUSTSTORE_PATHS (the company CA as PEM); do the same for yours.
 
 # PostgreSQL: one database per component, JDBC URLs. Passwords come from the component's secret (MCP_DB_PASSWORD).
 postgresql:

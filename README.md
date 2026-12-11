@@ -236,7 +236,7 @@ a system through groups (`mcp-<system>-read` and so on, the names the policies o
 
 `gateway-init` writes the files it shares with the gateway's PostgreSQL and Redis (their passwords, the Redis configuration and ACL) as mode 0640 in group 10001, the fixed group of the gateway image, and the Redis ACL holds only password hashes. The two gateway Redis services join that group (`group_add` in `compose.yaml`) and `init` keeps the directories at 0750 for owner and group. A gateway image built before that group id was fixed runs with gid 999 and does not fit this layout.
 
-All networks are internal except `public` (nginx) and `egress` (the broker, for the systems behind it, and the gateway, for servers on other hosts). The gateway, broker and portal
+All networks are internal except `public` (nginx) and `egress` (the broker, for the systems behind it, the gateway, for servers on other hosts, and Keycloak, for an external identity provider). The gateway, broker and portal
 reach Keycloak at `https://keycloak.internal:8443` with a certificate of the internal CA, so token checks and token exchange never
 depend on the public certificate; the domain name also resolves to nginx inside Docker. Tokens carry the public issuer
 `https://<domain>/auth/realms/mcp`.
@@ -352,6 +352,29 @@ CA and run `docker compose up -d`; the gateway then also trusts it for servers. 
 public CA or the company CA are `ca`, the others pinned. A server keeps working only while the gateway can reach its address: the
 gateway has its route out through the `egress` network.
 
+## External identity provider
+
+Users can sign in with an account of your OpenID Connect (or SAML) identity provider, brokered by the bundled Keycloak. Keycloak itself
+calls the provider's token and JWKS endpoints, so it needs a route to them (it is on the `egress` network) and, when the provider's
+certificate comes from your company CA, the CA in `certs/company-ca.crt`: `init` writes it for Keycloak next to the other trust stores,
+and Keycloak trusts it in addition to the public CAs. After adding or changing `company-ca.crt` run `docker compose up -d`, then the
+`docker compose restart keycloak` that `init` prints.
+
+1. At the provider, register a client for Keycloak with the redirect URI `https://<domain>/auth/realms/mcp/broker/<alias>/endpoint`
+   (`<alias>` is the alias you give the provider in Keycloak). Note the client id and, for a confidential client, the secret. Release the
+   scopes `openid profile email` and these claims: a stable subject (`sub`, never changing for a person), the user name, and the group
+   names.
+2. In the console of the realm `mcp`, Identity providers, add the provider with that alias, client id and secret. Set the user name
+   claim for the new user, and add a mapper for the groups.
+3. Groups must reach the Keycloak token as `mcp-<system>-read` and so on (see Users and the two authenticators). Map the provider's
+   group names to the groups of the realm with the provider's mappers (for example Advanced Claim to Group, or Hardcoded Group per
+   claim value); a group that arrives under another name grants nothing.
+4. Administration needs a token with `acr=mfa`. The realm asks for the OTP of Keycloak, not for the provider's own second factor, so an
+   administrator enrolls an OTP in Keycloak at the first step-up even when the provider already asked for one. Check this with a test
+   administrator before you switch the administrators over.
+
+The Helm chart does not deploy Keycloak; see charts/mcp-platform/README.md.
+
 ## Certificates
 
 - nginx: yours (`certs/`). After renewing it run `docker compose up -d` (init copies it) and `docker compose restart nginx`.
@@ -359,7 +382,7 @@ gateway has its route out through the `egress` network.
   makes a certificate again when it expires within 30 days (see the next point on restarting). Replacing the CA itself means deleting
   `pki/` in the `secrets` volume. MCP servers have no certificate from this CA.
 - `company-ca.crt` also goes into the JVM trust store of the gateway, broker and portal, and into the broker's outbound trust store,
-  so that systems behind the broker with a company certificate (GitLab, Jira...) work. The broker accepts client certificates only
+  so that systems behind the broker with a company certificate (GitLab, Jira...) work. Keycloak gets it as a PEM file, for an external identity provider. The broker accepts client certificates only
   from the internal CA: that store is a separate one.
 - `init` replaces certificates and trust stores on a running installation without restarting anything. When it does, it ends with
   `warn  certificates or trust stores changed` and the `docker compose restart` command for the services that still use the old

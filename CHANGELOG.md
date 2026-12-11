@@ -5,6 +5,7 @@ The bundle follows SemVer; its version is the tag of this repository, and the im
 
 ## Unreleased
 
+- Keycloak can broker an external identity provider: it joins the `egress` network, `init` writes `certs/company-ca.crt` as a PEM file for it and `compose.yaml` sets `KC_TRUSTSTORE_PATHS`. README: External identity provider.
 - New, unreleased: the Helm chart `charts/mcp-platform` (version 0.1.0) runs the gateway with a HorizontalPodAutoscaler, the credential
   broker, the portal and nginx on Kubernetes, with PostgreSQL, Redis, Keycloak and OpenBao supplied by the operator and every secret
   referenced by name. It carries the image versions of `compose.yaml`; `scripts/check-chart.sh`, part of `scripts/verify.sh`, fails when
