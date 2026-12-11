@@ -21,7 +21,7 @@ for arg in "$@"; do
     broker)   image=mcp-credential-broker ;;
     portal)   image=mcp-portal ;;
     gitlab)   image=mcp-server-gitlab ;;
-    connector) image=mcp-server-adapter ;;
+    connector) image=mcp-connector ;;
     *) echo "unknown image '$name'" >&2; exit 2 ;;
   esac
   case "$version" in

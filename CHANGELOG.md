@@ -5,6 +5,20 @@ The bundle follows SemVer; its version is the tag of this repository, and the im
 
 ## Unreleased
 
+Release wave 3.0.0, for a customer test from the offline packages: the images are `3.0.0-SNAPSHOT` builds that exist only locally and in
+the packages. The release pins released versions by digest again.
+
+- Defaults move to gateway, credential broker, portal and the GitLab example server `3.0.0-SNAPSHOT`, with `pull_policy: never` in their services;
+  `scripts/check-image-pins.sh` accepts a SNAPSHOT tag only with that policy (and requires a digest on every chart version) and
+  `scripts/pin-images.sh` removes it when it writes digests. The Helm chart keeps gateway 2.1.0, broker 2.2.0 and portal 2.2.0, and refuses to render a version without a digest.
+- `connector.yaml`: the connector of foreign MCP servers (`ghcr.io/aiwcorpo/mcp-connector:3.0.0-SNAPSHOT`) as an optional overlay, on the
+  `servers` network and a network of its own for the way out, with a certificate of the internal CA (`init` issues `mcp-connector` on every
+  install) and `MCP_CONNECTOR_URL` set for the gateway. README: Foreign MCP servers.
+- Gateway 3.0.0 settings in `.env`: `MCP_DEPLOYMENT_PROFILE=enterprise`, `MCP_ADMIN_MFA_MAX_AGE_CAP=300`, `MCP_BROKER_CONTRACTS_VERSION=8.0.0`,
+  `MCP_CONNECTOR_URL`, and the optional `MCP_CONFIRMATION_FLOOR`, `MCP_CONFIRMATION_DEFAULT`, `MCP_CONFIRMATION_USER_CHOICE`,
+  `MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED`, unset by default so that nothing changes for an upgrade. README: Configuration of gateway 3.0.0.
+- README: Upgrade from 2.x (back up, broker and gateway with migrations V19 to V22, connector, portal, servers; agents need `allowedAgentClients`).
+
 - Keycloak can broker an external identity provider: it joins the `egress` network, `init` writes `certs/company-ca.crt` as a PEM file for it and `compose.yaml` sets `KC_TRUSTSTORE_PATHS`. README: External identity provider.
 - New, unreleased: the Helm chart `charts/mcp-platform` (version 0.1.0) runs the gateway with a HorizontalPodAutoscaler, the credential
   broker, the portal and nginx on Kubernetes, with PostgreSQL, Redis, Keycloak and OpenBao supplied by the operator and every secret

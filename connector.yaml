@@ -22,9 +22,9 @@ services:
       MCP_CONNECTOR_URL: ${MCP_CONNECTOR_URL:-https://mcp-connector.internal:8443}
 
   mcp-connector:
-    # The image keeps the name mcp-server-adapter until the rename to mcp-connector is decided. It is in the servers package of
-    # mcp-platform-offline, not in the platform package, and it is never pulled while it is a SNAPSHOT.
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-server-adapter:${MCP_CONNECTOR_VERSION:-3.0.0-SNAPSHOT}
+    # The image is in the servers package of mcp-platform-offline, not in the platform package, and it is never pulled while it is
+    # a SNAPSHOT.
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-connector:${MCP_CONNECTOR_VERSION:-3.0.0-SNAPSHOT}
     pull_policy: never # snapshot
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     restart: unless-stopped

@@ -232,6 +232,7 @@ a system through groups (`mcp-<system>-read` and so on, the names the policies o
 | `openbao`, `openbao-unseal` | secret store | secrets (reachable by the broker only) |
 | `openbao-recover` | one-off, `docker compose run --rm` only (profile `recover`): new provisioner token | network of `openbao` |
 | `portal` | BFF with the single-page application | edge |
+| `mcp-connector` | only with `connector.yaml`: connector of foreign MCP servers | servers, connector-egress |
 | `init`, `gateway-init` | one-shot setup (the second one is the gateway's own `init` command) | |
 
 `gateway-init` writes the files it shares with the gateway's PostgreSQL and Redis (their passwords, the Redis configuration and ACL) as mode 0640 in group 10001, the fixed group of the gateway image, and the Redis ACL holds only password hashes. The two gateway Redis services join that group (`group_add` in `compose.yaml`) and `init` keeps the directories at 0750 for owner and group. A gateway image built before that group id was fixed runs with gid 999 and does not fit this layout.
@@ -351,6 +352,56 @@ For `ca` mode with a CA that is neither public nor `certs/company-ca.crt`, set `
 CA and run `docker compose up -d`; the gateway then also trusts it for servers. It is optional: without it, servers with a certificate of a
 public CA or the company CA are `ca`, the others pinned. A server keeps working only while the gateway can reach its address: the
 gateway has its route out through the `egress` network.
+
+## Foreign MCP servers
+
+A foreign MCP server is one that does not carry the aiwcorpo server library (a vendor's or a third party's server). The administrator adds
+it in the portal (Administration, fresh OTP; the gateway API is `POST /admin/v1/foreign-servers`); the gateway never talks to it. It talks to the connector, one process in
+front of all foreign servers, which holds the credential of the calling user for the length of a call and sends it to the foreign server.
+The gateway pushes each server's settings to the connector, so nothing is configured per server in a file. Without a connector address
+the portal refuses to add one (`connector_not_configured`); servers that already exist keep working.
+
+The connector is part of the bundle as an overlay, like `servers.example.yaml`, and not of `compose.yaml`: it holds user credentials, the
+installations that have no foreign server run without it, and its image comes with the servers package of the offline packages, not with the
+platform package. Add it to `.env`:
+
+```bash
+COMPOSE_FILE=compose.yaml:connector.yaml          # with servers: compose.yaml:connector.yaml:servers.yaml
+```
+
+`connector.yaml` starts `mcp-connector` on the `servers` network (the gateway calls `https://mcp-connector.internal:8443`; the certificate
+comes from the internal CA, `init` issues it) and on `connector-egress`, a network of its own that carries no other service: the way
+to the foreign servers, which must be reachable from this host. `MCP_CONNECTOR_REFUSED_ADDRESSES` (default: the `edge` network) lists
+networks the connector never connects to, in addition to the gateway's own list; add the addresses of the platform's other hosts. A
+change of the connector's address or CA bundle shows as `connector_policy_mismatch` on every foreign server until both sides have the same
+set: `MCP_SERVER_TRUSTED_CAS_FILE` reaches both.
+
+A connector on another host runs from the `deploy/` directory of its repository (the servers package has it). Set
+`MCP_CONNECTOR_URL=https://<host>:8443` in `.env`, with a certificate the gateway trusts (`MCP_SERVER_TRUSTED_CAS_FILE`, or public CAs and
+`certs/company-ca.crt`, which the JVM store of the gateway holds), and do not use `connector.yaml`. The connector host reaches
+`https://<domain>` for the gateway's keys and opens 8443 to the platform host only.
+
+Exactly one connector runs: its configuration, sessions and one-time token ids live in its memory. After a restart the gateway pushes the
+configuration again within a minute.
+
+## Configuration of gateway 3.0.0
+
+Set in `.env` (`platform.env` lists them). The defaults keep the behaviour of gateway 2.x: an upgrade changes nothing until an
+administrator changes the security settings in the portal (a fresh OTP, audited).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MCP_DEPLOYMENT_PROFILE` | `enterprise` | `enterprise` or `cloud`; anything else stops the gateway. Leave it. |
+| `MCP_ADMIN_MFA_MAX_AGE_CAP` | `300` | Upper bound, 300 to 900 seconds, of the window of a fresh login for administrative operations. 300 is the fixed value of 2.x. |
+| `MCP_CONFIRMATION_FLOOR` | not set | Set, it is the lowest confirmation level (`none`, `destructive`, `writes`) an administrator can write. Not set, the starting floor is `writes` and an administrator may lower it. |
+| `MCP_CONFIRMATION_DEFAULT` | not set | Starting level of users who chose nothing; `writes` as in 2.x (a code for every UPDATE and DESTRUCTIVE call). |
+| `MCP_CONFIRMATION_USER_CHOICE` | not set | `false` forbids the administrator to let users pick their own level. Not set, the choice starts off and the administrator may switch it on. |
+| `MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED` | not set | `false` forbids the automatic approval of a change that touches only `title` or `description`. It starts off either way: a description is read by the model, so check what you allow. |
+| `MCP_BROKER_CONTRACTS_VERSION` | `8.0.0` | The contracts version of the broker of this bundle. Empty: autonomous agents get no tool that needs a credential. |
+| `MCP_CONNECTOR_URL` | empty (set by `connector.yaml`) | Address of the connector; see Foreign MCP servers. |
+
+To keep the lock of 2.x against an administrator as well, set `MCP_CONFIRMATION_FLOOR=writes`, `MCP_CONFIRMATION_USER_CHOICE=false` and
+`MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED=false`. A wrong value stops the gateway at start and its log names the refused setting. The portal and the broker read none of these.
 
 ## External identity provider
 
@@ -479,6 +530,36 @@ Images loaded with `docker load` (the packages of `mcp-platform-offline`) keep t
 to pull them. `compose.offline.yaml` names the same images by tag only; add `COMPOSE_FILE=compose.yaml:compose.offline.yaml` to `.env`
 (separator `;` on Windows). The file also sets `pull_policy: never`, so an image that was not loaded is an error (run the load script of the package) and
 never a pull by tag. Integrity in this flow comes from `SHA256SUMS` of the image files, which `load-images` checks before loading.
+
+The defaults of this checkout are the images of the 3.0.0 wave built as `3.0.0-SNAPSHOT` for a test: they exist only on the machine that
+built them and in the offline packages, not on `ghcr.io`, and they carry no digest. Compose never pulls them (`pull_policy: never`
+in their services, and `scripts/check-image-pins.sh` fails on a SNAPSHOT without it), so a missing image is an error: load the packages first.
+The Helm chart stays on the last released, digest-pinned versions and refuses a version without a digest. The release replaces the
+SNAPSHOT tags with released versions pinned by digest (`scripts/pin-images.sh`).
+
+## Upgrade from 2.x
+
+From gateway 2.1, broker 2.2, portal 2.2 to the 3.0.0 wave. Do the steps in this order; between them the platform keeps working.
+
+1. Back up (Backup above): at least `gateway-postgres`, `broker-postgres` and the `secrets` volume. The gateway migrates its database
+   at the first start and there is no way back but the dump.
+2. Put the new bundle in place, set the image versions if you do not take the defaults, and `docker compose pull` (or load the
+   packages). Then `docker compose up -d --force-recreate openbao-unseal`, as in Upgrade.
+3. Broker and gateway first: `docker compose up -d mcp-credential-broker gateway-init gateway`. The broker has no new setting; its
+   migration (`V13`) runs by itself. The gateway runs Flyway migrations `V19` to `V22` at the start: server connection options, foreign
+   servers, the security settings and the confirmation levels. They add tables and columns and change no row, so existing servers, approvals
+   and policies stay. Watch `docker compose logs gateway` until it is healthy. The new settings (Configuration of gateway 3.0.0) default to
+   the behaviour of 2.x.
+4. Connector, when you use foreign servers: Foreign MCP servers above. A connector of an earlier version (an adapter, one container per
+   foreign server) keeps working until you take its server over: add it again in the portal as a foreign server with `adoptServer`, approve the
+   connection, and stop the old container.
+5. Portal: `docker compose up -d portal`. Never the portal before the gateway and the broker.
+6. MCP servers last (the servers package, or `servers.yaml`): `docker compose up -d` in each deploy directory. A 3.0.0 server needs the
+   gateway 3.0.0, which is why it comes last; no server setting changed.
+
+After the upgrade: agents (autonomous clients) are refused at every server until an administrator lists their client in
+`allowedAgentClients` of that server's policy data (Administration, Servers), and a tool of a foreign server is approved with a risk
+class of its own. Nothing else asks for action.
 
 ## After a host restart
 
