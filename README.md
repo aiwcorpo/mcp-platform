@@ -134,11 +134,15 @@ and key is generated on the first start and kept in Docker volumes. MCP servers 
   (`/mcp`), and the identity provider (`/auth`), so no second host name is needed.
 - A certificate for that name from your company CA or a public CA: the chain in `certs/tls.crt`, the key in `certs/tls.key`. When the
   CA is not a public one, its certificate goes in `certs/company-ca.crt`.
-- Access to the images (`ghcr.io/aiwcorpo`, Docker Hub, quay.io), or your own registry (below).
+- Access to the images (`ghcr.io/aiwcorpo`, Docker Hub, quay.io), or your own registry (below). Not needed when you install from the
+  offline packages of `mcp-platform-offline`, which carry the images.
+- Docker address pools with room for 9 networks (10 with the connector): the Compose project creates that many. When the pools are
+  used up, `docker compose up` stops with `all predefined address pools have been fully subnetted`; see "Docker networks" below.
 
 ## Install
 
-1. Put `tls.crt`, `tls.key` and, if needed, `company-ca.crt` in `certs/`.
+1. Put `tls.crt`, `tls.key` and, if needed, `company-ca.crt` in `certs/`. Without mkcert or a company CA, see "Certificate with
+   openssl" under Certificates.
 2. Copy the environment template and fill in the domain:
 
     ```bash
@@ -366,8 +370,13 @@ installations that have no foreign server run without it, and its image comes wi
 platform package. Add it to `.env`:
 
 ```bash
-COMPOSE_FILE=compose.yaml:connector.yaml          # with servers: compose.yaml:connector.yaml:servers.yaml
+COMPOSE_FILE=compose.yaml:connector.yaml                         # with registry access
+COMPOSE_FILE=compose.yaml:compose.offline.yaml:connector.yaml    # offline install
 ```
+
+Add `:servers.yaml` at the end of either line when you also run the servers of `servers.example.yaml`. Without `compose.offline.yaml` in
+an offline install the third-party images are named by digest again and Compose tries to pull them. Load the servers package before
+the first start with the connector: the image `mcp-connector` is only in that package.
 
 `connector.yaml` starts `mcp-connector` on the `servers` network (the gateway calls `https://mcp-connector.internal:8443`; the certificate
 comes from the internal CA, `init` issues it) and on `connector-egress`, a network of its own that carries no other service: the way
@@ -383,6 +392,24 @@ A connector on another host runs from the `deploy/` directory of its repository 
 
 Exactly one connector runs: its configuration, sessions and one-time token ids live in its memory. After a restart the gateway pushes the
 configuration again within a minute.
+
+To check the connector:
+
+- `docker compose ps mcp-connector` shows `healthy` (the health check is an open TCP port 8443 inside the container).
+- Reachability from the `servers` network, the one the gateway uses (the gateway image has `bash`, not `curl`):
+
+    ```bash
+    docker compose exec gateway bash -c 'exec 3<>/dev/tcp/mcp-connector.internal/8443 && echo connector reachable'
+    ```
+
+    The connector's `/actuator/health` answers `{"status":"UP"}` over https (the only path without a token); to call it, use a
+    container that has `curl` and is attached to the `servers` network, with `certs/company-ca.crt` as the CA.
+- Nothing is pushed until a foreign server exists. Add one in the portal, then read `docker compose logs gateway mcp-connector`. The
+  connector logs `event=catalog_built serverId=<id> version=... tools=<n>` (or `event=catalog_build_failed serverId=<id> reason=...`)
+  once it has taken the configuration and read the tools of the foreign server. The gateway logs only failures: `the configuration of
+  <id> not sent to the connector (POST): ...` when the connector is unreachable or the certificate is not trusted, and `the
+  configuration of <id> was answered with <status> by the connector (POST)` when it refuses. No such line after adding a server, and
+  `catalog_built` in the connector log, means the push worked.
 
 ## Configuration of gateway 3.0.0
 
@@ -448,6 +475,49 @@ The Helm chart does not deploy Keycloak; see charts/mcp-platform/README.md.
 - `init` replaces certificates and trust stores on a running installation without restarting anything. When it does, it ends with
   `warn  certificates or trust stores changed` and the `docker compose restart` command for the services that still use the old
   ones.
+
+### Certificate with openssl
+
+When mkcert is not available (an offline host) and the company has no CA, make one with `openssl`. The name must be in
+`subjectAltName`: `init` rejects a certificate that names the domain only in the subject. Set `D` to `MCP_DOMAIN`; run in the bundle
+directory, with `certs/` existing:
+
+```bash
+D=mcp.corp.test
+openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj "/CN=Company CA" -keyout ca.key -out certs/company-ca.crt \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey rsa:2048 -nodes -subj "/CN=$D" -keyout certs/tls.key -out tls.csr
+printf 'subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$D" > tls.ext
+openssl x509 -req -in tls.csr -CA certs/company-ca.crt -CAkey ca.key -CAcreateserial -days 825 -extfile tls.ext -out certs/tls.crt
+openssl x509 -in certs/tls.crt -noout -checkhost "$D"
+```
+
+The last command prints `Hostname ... does match certificate`. `certs/company-ca.crt` is the CA for `init`; give the same file to every
+client that must trust the platform (browsers, `NODE_EXTRA_CA_CERTS` for Claude Code). Keep `ca.key` out of `certs/` and private. For
+an IP address instead of a name use `IP:<address>` in `subjectAltName`.
+
+## Docker networks
+
+The project creates 9 networks (`public`, `edge`, `secrets`, `servers`, `keycloak-stores`, `gateway-stores`, `broker-stores`, `egress` and
+Compose's `default`), 10 with `connector.yaml` (`connector-egress`). Docker takes a /16 or /20 from its default pools for each; a host with
+many projects can run out (`all predefined address pools have been fully subnetted`). Either widen the pools in
+`/etc/docker/daemon.json` (`"default-address-pools": [{"base": "10.200.0.0/16", "size": 24}]`, then restart Docker), or give the
+networks that fail explicit subnets in an override file that you add to `COMPOSE_FILE` (`p3-pools.yaml`, at the end):
+
+```yaml
+networks:
+  servers:
+    ipam:
+      config:
+        - subnet: 10.213.1.0/24
+  connector-egress:
+    ipam:
+      config:
+        - subnet: 10.213.2.0/24
+```
+
+Pick ranges that nothing else on the host or in your company network uses. A network that exists already keeps its old subnet: run
+`docker compose down` first. List the pools in use with `docker network ls` and `docker network inspect`.
 
 ## OpenBao after a restart
 
