@@ -379,6 +379,7 @@ services:
   gateway-init:
     <<: *java
     image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     command: ["init", "/secrets"]
     restart: "no"
     tmpfs: ["/tmp"]
@@ -515,6 +516,7 @@ services:
   gateway:
     <<: *java
     image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     mem_limit: ${GATEWAY_MEM_LIMIT:-2g}
     environment: *gateway-env
     # No search domains of the host: while a store container is down, the glibc resolver would retry postgres and redis under
@@ -599,6 +601,7 @@ services:
   mcp-credential-broker:
     <<: *java
     image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-credential-broker:${MCP_BROKER_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     mem_limit: ${BROKER_MEM_LIMIT:-1g}
     # Like the gateway: broker-redis and broker-postgres must not be retried under the host's search domains on egress.
     dns_search: ["."]
@@ -664,6 +667,7 @@ services:
   portal:
     <<: *java
     image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-portal:${MCP_PORTAL_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     mem_limit: ${PORTAL_MEM_LIMIT:-1g}
     environment:
       <<: *java-env

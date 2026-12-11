@@ -37,11 +37,14 @@ app.kubernetes.io/instance: {{ .root.Release.Name }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
-{{/* Image reference: registry/repository:version, where version may carry @sha256:digest as in compose.yaml. */}}
+{{/* Image reference: registry/repository:version@sha256:digest. A version without a digest, a SNAPSHOT build included, is refused:
+the chart pulls from a registry, and a mutable tag is not what was checked. */}}
 {{- define "mcp-platform.image" -}}
 {{- $registry := .root.Values.global.imageRegistry -}}
 {{- if .image.registry -}}{{- $registry = .image.registry -}}{{- end -}}
-{{- printf "%s/%s:%s" $registry .image.repository (required "image version is required" .image.version) -}}
+{{- $version := required "image version is required" .image.version -}}
+{{- if not (regexMatch "@sha256:[0-9a-f]{64}$" $version) -}}{{- fail (printf "image %s: version %q has no @sha256 digest" .image.repository $version) -}}{{- end -}}
+{{- printf "%s/%s:%s" $registry .image.repository $version -}}
 {{- end -}}
 
 {{- define "mcp-platform.imagePullSecrets" -}}

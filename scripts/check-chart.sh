@@ -19,6 +19,16 @@ for pair in MCP_GATEWAY_VERSION:gateway MCP_BROKER_VERSION:broker MCP_PORTAL_VER
   key=${pair#*:}
   want=$(grep -oE "\\\$\{$var:-[^}]+\}" compose.yaml | head -n 1 | sed -e 's/^.*:-//' -e 's/}$//')
   have=$(awk -v key="$key:" '$0 == key { on = 1 } on && $1 == "version:" { print $2; exit }' "$chart/values.yaml")
+  # A -SNAPSHOT default of compose.yaml is a local build with no digest and is never in the chart, which only pulls from a registry:
+  # the chart then keeps a released, digest-pinned version of its own.
+  case "$want" in
+    *-SNAPSHOT*)
+      case "$have" in
+        [0-9]*.[0-9]*.[0-9]*@sha256:????????????????????????????????????????????????????????????????) continue ;;
+      esac
+      echo "$chart/values.yaml: $key image version '$have' must be a released <tag>@<digest> while compose.yaml defaults to '$want'" >&2
+      exit 1 ;;
+  esac
   [ -n "$want" ] && [ "$want" = "$have" ] || { echo "$chart/values.yaml: $key image version '$have' differs from compose.yaml '$want'" >&2; exit 1; }
 done
 want=$(grep -oE 'nginx:[^ ]+@sha256:[0-9a-f]{64}' compose.yaml | head -n 1 | sed 's/^nginx://')
@@ -48,6 +58,11 @@ VALUES
   helm lint "$chart" -f "$values"
   echo "helm template"
   rendered=$(helm template mcp "$chart" -f "$values")
+  # A version without a digest must not render: the chart pulls from a registry.
+  if helm template mcp "$chart" -f "$values" --set gateway.image.version=3.0.0-SNAPSHOT >/dev/null 2>&1; then
+    echo "$chart renders a gateway image without @sha256 digest" >&2
+    exit 1
+  fi
   # The upstream names of the nginx files are replaced by the Service names of the release; an unchanged name means the
   # original file changed and the replacement no longer matches.
   for name in 'proxy_pass http://gateway:8080' 'proxy_pass http://portal:8080' 'proxy_pass http://keycloak:8080'; do

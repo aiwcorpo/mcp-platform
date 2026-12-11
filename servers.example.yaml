@@ -12,7 +12,7 @@
 services:
   mcp-gitlab:
     image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-server-gitlab:${MCP_GITLAB_VERSION:-3.0.0-SNAPSHOT}
-    pull_policy: ${PULL_POLICY:-missing}
+    pull_policy: never # snapshot
     logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
     restart: unless-stopped
     read_only: true
