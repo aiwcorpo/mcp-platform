@@ -415,14 +415,24 @@ and Keycloak trusts it in addition to the public CAs. After adding or changing `
    (`<alias>` is the alias you give the provider in Keycloak). Note the client id and, for a confidential client, the secret. Release the
    scopes `openid profile email` and these claims: a stable subject (`sub`, never changing for a person), the user name, and the group
    names.
-2. In the console of the realm `mcp`, Identity providers, add the provider with that alias, client id and secret. Set the user name
-   claim for the new user, and add a mapper for the groups.
-3. Groups must reach the Keycloak token as `mcp-<system>-read` and so on (see Users and the two authenticators). Map the provider's
-   group names to the groups of the realm with the provider's mappers (for example Advanced Claim to Group, or Hardcoded Group per
-   claim value); a group that arrives under another name grants nothing.
-4. Administration needs a token with `acr=mfa`. The realm asks for the OTP of Keycloak, not for the provider's own second factor, so an
-   administrator enrolls an OTP in Keycloak at the first step-up even when the provider already asked for one. Check this with a test
-   administrator before you switch the administrators over.
+2. In the console of the realm `mcp`, Identity providers, add an OpenID Connect provider with that alias, the provider's discovery
+   URL, the client id and secret, PKCE S256 and sync mode `force` (so group changes at the provider reach the next login). Add a
+   username mapper from the provider's user name claim (for example `preferred_username` or the UPN).
+3. Groups must reach the Keycloak token as `mcp-<system>-read` and so on (see Users and the two authenticators). Add one
+   Advanced Claim to Group mapper per group: claim `groups`, the exact group name at the provider, the realm group it becomes. A
+   provider group without a mapper never reaches the token.
+4. First login: a flow with only "Create User If Unique" creates the user without a review page. A local account with the same
+   user name or e-mail is not taken over; that login is refused until you remove or rename the local account.
+5. Administration needs a token with `acr=mfa`, and Keycloak does not count the provider's second factor. Create a post login flow
+   with a conditional sub-flow ("Condition - Level of Authentication", level 2, max age 0) holding "OTP Form" as required, and set
+   it as the provider's Post login flow. Without it a user who signed in through the provider can never approve or change
+   anything. With it the first login enrolls an OTP in Keycloak, and every fresh confirmation asks for the provider's sign-in and
+   then the Keycloak OTP.
+6. Leaving the company: disabling the account at the provider stops new logins, but the user in the realm stays enabled and a
+   refresh token keeps working. Disable or remove the user in the realm `mcp` as well.
+
+Checked on 2026-12-11 against a Keycloak 26.8.1 standing in for the company provider (own CA, OpenID Connect); a real ADFS or Entra
+ID may name its claims differently.
 
 The Helm chart does not deploy Keycloak; see charts/mcp-platform/README.md.
 
