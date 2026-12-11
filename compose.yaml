@@ -12,7 +12,8 @@
 #   servers   gateway and the MCP servers that run in this Docker (plain http); nginx answers here under the platform's domain
 #             name, so that a server fetches the gateway's public keys through it
 #   *-stores  a database or Redis and its one client
-#   egress    the broker, the gateway (servers on other hosts) and MCP servers (servers.example.yaml): the way out
+#   egress    the broker, the gateway (servers on other hosts), Keycloak (an external identity provider) and MCP servers
+#             (servers.example.yaml): the way out
 #
 # Closed network: MCP_REGISTRY and MCP_THIRD_PARTY_REGISTRY in the .env file point the images to your registry.
 
@@ -196,6 +197,9 @@ services:
       KC_HTTP_MANAGEMENT_SCHEME: http
       KC_HEALTH_ENABLED: "true"
       KC_LOG_LEVEL: info
+      # Public CAs of the JVM stay trusted; this adds the company CA (init writes the file only when certs/company-ca.crt exists)
+      # for the token and JWKS endpoints of an external identity provider.
+      KC_TRUSTSTORE_PATHS: /trust/company-ca
       MCP_PUBLIC_ORIGIN: ${MCP_PUBLIC_ORIGIN:-https://${MCP_DOMAIN}}
       MCP_ADMIN_USERNAME: ${MCP_ADMIN_USERNAME:-mcp-admin}
       MCP_CLAUDE_CODE_CALLBACK_PORT: ${MCP_CLAUDE_CODE_CALLBACK_PORT:-33418}
@@ -211,11 +215,22 @@ services:
         target: /certs
         read_only: true
         volume: {subpath: pki/certs/keycloak}
+      - type: volume
+        source: secrets
+        target: /trust/company-ca
+        read_only: true
+        volume: {subpath: pki/trust/keycloak}
+    # Like the gateway: keycloak-postgres must not be retried under the host's search domains on egress.
+    dns_search: ["."]
     networks:
       edge:
         aliases: [keycloak.internal]
         ipv4_address: ${MCP_EDGE_PREFIX:-172.16.231}.10
       keycloak-stores: {}
+      # An external identity provider (identity brokering) is called by Keycloak itself: token and JWKS endpoints, not the
+      # browser. Same way out as the broker and the gateway; always on, because the bundle has no switch for a single network
+      # and an overlay file would be needed for every installation that adds a provider later.
+      egress: {}
     healthcheck:
       # The image has no curl; bash /dev/tcp is enough. The realm answering (not only the readiness endpoint, which is up
       # while the import still runs) is what the other services need.
@@ -363,7 +378,8 @@ services:
   # keys) and the checks of its configuration, including a request for the keys of the identity provider.
   gateway-init:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-2.1.0@sha256:f7c86baeeb95018cc0de42556bc97c2bd3d3fc6b14cf21df6c54788cde29faea}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     command: ["init", "/secrets"]
     restart: "no"
     tmpfs: ["/tmp"]
@@ -387,6 +403,23 @@ services:
       MCP_ADMIN_CLIENT_CNS: mcp-portal-bff
       MCP_ADMIN_AUTHORIZED_PARTY: mcp-portal-bff
       MCP_ADMIN_MFA_ACR_VALUES: mfa
+      # Installation profile and the security settings (README, Configuration). An empty value counts as not set: the starting
+      # values then equal those of gateway 2.x (confirmation code for UPDATE and DESTRUCTIVE calls, user choice off, no automatic
+      # acceptance of description changes), and an administrator may loosen them in the portal with a fresh MFA. A value set in .env
+      # also bounds the administrator: MCP_CONFIRMATION_FLOOR is the lowest floor, MCP_CONFIRMATION_USER_CHOICE=false and
+      # MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED=false keep those switches closed.
+      MCP_DEPLOYMENT_PROFILE: ${MCP_DEPLOYMENT_PROFILE:-enterprise}
+      MCP_ADMIN_MFA_MAX_AGE_CAP: ${MCP_ADMIN_MFA_MAX_AGE_CAP:-300}
+      MCP_CONFIRMATION_FLOOR: ${MCP_CONFIRMATION_FLOOR:-}
+      MCP_CONFIRMATION_DEFAULT: ${MCP_CONFIRMATION_DEFAULT:-}
+      MCP_CONFIRMATION_USER_CHOICE: ${MCP_CONFIRMATION_USER_CHOICE:-}
+      MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED: ${MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED:-}
+      # The contracts version the credential broker of this bundle speaks (mcp-contracts 8.0.0): with it the gateway sends the
+      # claims of an autonomous agent to the broker, which decides what the agent gets. Empty: agents get no tool that needs a credential.
+      MCP_BROKER_CONTRACTS_VERSION: ${MCP_BROKER_CONTRACTS_VERSION:-8.0.0}
+      # The connector of foreign MCP servers. Empty: the portal refuses to add a foreign server. connector.yaml runs one in this
+      # Docker and sets this; a connector on another host is named here in .env (README, Foreign MCP servers).
+      MCP_CONNECTOR_URL: ${MCP_CONNECTOR_URL:-}
       MCP_TLS_KEYSTORE: /certs/own/keystore.p12
       MCP_TLS_TRUSTSTORE: /certs/trust/truststore.p12
       # Optional PEM file with the CAs that sign certificates of MCP servers (trust mode "ca"), added to the JVM trust store, which
@@ -482,7 +515,8 @@ services:
 
   gateway:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-2.1.0@sha256:f7c86baeeb95018cc0de42556bc97c2bd3d3fc6b14cf21df6c54788cde29faea}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-gateway:${MCP_GATEWAY_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     mem_limit: ${GATEWAY_MEM_LIMIT:-2g}
     environment: *gateway-env
     # No search domains of the host: while a store container is down, the glibc resolver would retry postgres and redis under
@@ -566,7 +600,8 @@ services:
 
   mcp-credential-broker:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-credential-broker:${MCP_BROKER_VERSION:-2.2.0@sha256:10eba985d96bc20117abc655a8aed36a21824abf91a8048ade948a63f4e7ebb0}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-credential-broker:${MCP_BROKER_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     mem_limit: ${BROKER_MEM_LIMIT:-1g}
     # Like the gateway: broker-redis and broker-postgres must not be retried under the host's search domains on egress.
     dns_search: ["."]
@@ -631,7 +666,8 @@ services:
   # The single-container "portal" image: the BFF with the single-page application inside.
   portal:
     <<: *java
-    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-portal:${MCP_PORTAL_VERSION:-2.2.0@sha256:5f915e71cef2dda4aa61db67d1079eec958db709ad45ec1546a70f0254f47644}
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-portal:${MCP_PORTAL_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
     mem_limit: ${PORTAL_MEM_LIMIT:-1g}
     environment:
       <<: *java-env

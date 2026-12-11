@@ -1,0 +1,85 @@
+# The connector of foreign MCP servers inside this Docker. Add it to .env:
+#   COMPOSE_FILE=compose.yaml:connector.yaml
+# Offline install: compose.yaml:compose.offline.yaml:connector.yaml. With servers.example.yaml too: add :servers.yaml at the end.
+# The separator is ';' on Windows.
+#
+#   gateway --https, internal JWT--> mcp-connector (certificate of the internal CA) --> foreign MCP server
+#
+# One connector serves every foreign server: the administrator adds a server in the portal and the gateway pushes its settings here,
+# nothing is configured in this file per server. Exactly one replica: configuration, sessions and one-time token ids live in the memory
+# of the process. A connector on another host is not part of this file (README, Foreign MCP servers).
+#
+# Networks: "servers" (the gateway calls the connector there, and the connector fetches the gateway's public keys through nginx under
+# the platform's domain name) and "connector-egress", a network of its own for the way out: it carries no other service, so a foreign
+# server entry cannot lead to the broker, Keycloak or OpenBao over a shared network.
+
+services:
+  # Only the address changes: it is in the gateway's environment anchor (compose.yaml). gateway-init prints no line about it; see
+  # README, Foreign MCP servers, for how to check the connector.
+  gateway-init:
+    environment:
+      MCP_CONNECTOR_URL: ${MCP_CONNECTOR_URL:-https://mcp-connector.internal:8443}
+  gateway:
+    environment:
+      MCP_CONNECTOR_URL: ${MCP_CONNECTOR_URL:-https://mcp-connector.internal:8443}
+
+  mcp-connector:
+    # The image is in the servers package of mcp-platform-offline, not in the platform package, and it is never pulled while it is
+    # a SNAPSHOT.
+    image: ${MCP_REGISTRY:-ghcr.io/aiwcorpo}/mcp-connector:${MCP_CONNECTOR_VERSION:-3.0.0-SNAPSHOT}
+    pull_policy: never # snapshot
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # The native Cedar library of the starter is unpacked to /tmp and loaded from there.
+    tmpfs: ["/tmp:exec"]
+    mem_limit: ${MCP_CONNECTOR_MEM_LIMIT:-1g}
+    # Like the gateway: no search domains of the host on the way out.
+    dns_search: ["."]
+    environment:
+      # The JVM trust store of the platform (public CAs, the internal CA, certs/company-ca.crt): the gateway's keys are fetched from
+      # https://<domain> through nginx, and a foreign server may present a certificate of the company CA.
+      JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/certs/trust/jvm-truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit
+      MCP_GATEWAY_JWKS_URI: ${MCP_PUBLIC_ORIGIN:-https://${MCP_DOMAIN}}/.well-known/mcp-jwks.json
+      MCP_CONNECT_URL: ${MCP_PUBLIC_ORIGIN:-https://${MCP_DOMAIN}}/connections?system={system}
+      MCP_TLS_CERT: /certs/own/tls.crt
+      MCP_TLS_KEY: /certs/own/tls.key
+      # The same file as the gateway's MCP_SERVER_TRUSTED_CAS (compose.yaml), or both empty.
+      MCP_CONNECTOR_TRUSTED_CAS: ${MCP_SERVER_TRUSTED_CAS_FILE:+/certs/servers-ca.pem}
+      # The connector is on no network with the platform's services, so this is a second line: the network the gateway shares with it.
+      MCP_CONNECTOR_REFUSED_ADDRESSES: ${MCP_CONNECTOR_REFUSED_ADDRESSES:-${MCP_EDGE_PREFIX:-172.16.231}.0/24}
+    volumes:
+      - ${MCP_SERVER_TRUSTED_CAS_FILE:-/dev/null}:/certs/servers-ca.pem:ro
+      - type: volume
+        source: secrets
+        target: /certs/own
+        read_only: true
+        volume: {subpath: pki/certs/mcp-connector}
+      - type: volume
+        source: secrets
+        target: /certs/trust
+        read_only: true
+        volume: {subpath: pki/trust}
+      - mcp-connector-state:/var/lib/mcp/state
+    networks:
+      servers:
+        aliases: [mcp-connector.internal]
+      connector-egress: {}
+    healthcheck:
+      # An open port is the signal: the image has no HTTP client, and /actuator/health is the only path without a token.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8443"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 30s
+    depends_on:
+      init: {condition: service_completed_successfully}
+      nginx: {condition: service_healthy}
+
+networks:
+  connector-egress: {}
+
+volumes:
+  mcp-connector-state:

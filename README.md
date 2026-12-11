@@ -134,11 +134,15 @@ and key is generated on the first start and kept in Docker volumes. MCP servers 
   (`/mcp`), and the identity provider (`/auth`), so no second host name is needed.
 - A certificate for that name from your company CA or a public CA: the chain in `certs/tls.crt`, the key in `certs/tls.key`. When the
   CA is not a public one, its certificate goes in `certs/company-ca.crt`.
-- Access to the images (`ghcr.io/aiwcorpo`, Docker Hub, quay.io), or your own registry (below).
+- Access to the images (`ghcr.io/aiwcorpo`, Docker Hub, quay.io), or your own registry (below). Not needed when you install from the
+  offline packages of `mcp-platform-offline`, which carry the images.
+- Docker address pools with room for 9 networks (10 with the connector): the Compose project creates that many. When the pools are
+  used up, `docker compose up` stops with `all predefined address pools have been fully subnetted`; see "Docker networks" below.
 
 ## Install
 
-1. Put `tls.crt`, `tls.key` and, if needed, `company-ca.crt` in `certs/`.
+1. Put `tls.crt`, `tls.key` and, if needed, `company-ca.crt` in `certs/`. Without mkcert or a company CA, see "Certificate with
+   openssl" under Certificates.
 2. Copy the environment template and fill in the domain:
 
     ```bash
@@ -232,11 +236,12 @@ a system through groups (`mcp-<system>-read` and so on, the names the policies o
 | `openbao`, `openbao-unseal` | secret store | secrets (reachable by the broker only) |
 | `openbao-recover` | one-off, `docker compose run --rm` only (profile `recover`): new provisioner token | network of `openbao` |
 | `portal` | BFF with the single-page application | edge |
+| `mcp-connector` | only with `connector.yaml`: connector of foreign MCP servers | servers, connector-egress |
 | `init`, `gateway-init` | one-shot setup (the second one is the gateway's own `init` command) | |
 
 `gateway-init` writes the files it shares with the gateway's PostgreSQL and Redis (their passwords, the Redis configuration and ACL) as mode 0640 in group 10001, the fixed group of the gateway image, and the Redis ACL holds only password hashes. The two gateway Redis services join that group (`group_add` in `compose.yaml`) and `init` keeps the directories at 0750 for owner and group. A gateway image built before that group id was fixed runs with gid 999 and does not fit this layout.
 
-All networks are internal except `public` (nginx) and `egress` (the broker, for the systems behind it, and the gateway, for servers on other hosts). The gateway, broker and portal
+All networks are internal except `public` (nginx) and `egress` (the broker, for the systems behind it, the gateway, for servers on other hosts, and Keycloak, for an external identity provider). The gateway, broker and portal
 reach Keycloak at `https://keycloak.internal:8443` with a certificate of the internal CA, so token checks and token exchange never
 depend on the public certificate; the domain name also resolves to nginx inside Docker. Tokens carry the public issuer
 `https://<domain>/auth/realms/mcp`.
@@ -352,6 +357,112 @@ CA and run `docker compose up -d`; the gateway then also trusts it for servers. 
 public CA or the company CA are `ca`, the others pinned. A server keeps working only while the gateway can reach its address: the
 gateway has its route out through the `egress` network.
 
+## Foreign MCP servers
+
+A foreign MCP server is one that does not carry the aiwcorpo server library (a vendor's or a third party's server). The administrator adds
+it in the portal (Administration, fresh OTP; the gateway API is `POST /admin/v1/foreign-servers`); the gateway never talks to it. It talks to the connector, one process in
+front of all foreign servers, which holds the credential of the calling user for the length of a call and sends it to the foreign server.
+The gateway pushes each server's settings to the connector, so nothing is configured per server in a file. Without a connector address
+the portal refuses to add one (`connector_not_configured`); servers that already exist keep working.
+
+The connector is part of the bundle as an overlay, like `servers.example.yaml`, and not of `compose.yaml`: it holds user credentials, the
+installations that have no foreign server run without it, and its image comes with the servers package of the offline packages, not with the
+platform package. Add it to `.env`:
+
+```bash
+COMPOSE_FILE=compose.yaml:connector.yaml                         # with registry access
+COMPOSE_FILE=compose.yaml:compose.offline.yaml:connector.yaml    # offline install
+```
+
+Add `:servers.yaml` at the end of either line when you also run the servers of `servers.example.yaml`. Without `compose.offline.yaml` in
+an offline install the third-party images are named by digest again and Compose tries to pull them. Load the servers package before
+the first start with the connector: the image `mcp-connector` is only in that package.
+
+`connector.yaml` starts `mcp-connector` on the `servers` network (the gateway calls `https://mcp-connector.internal:8443`; the certificate
+comes from the internal CA, `init` issues it) and on `connector-egress`, a network of its own that carries no other service: the way
+to the foreign servers, which must be reachable from this host. `MCP_CONNECTOR_REFUSED_ADDRESSES` (default: the `edge` network) lists
+networks the connector never connects to, in addition to the gateway's own list; add the addresses of the platform's other hosts. A
+change of the connector's address or CA bundle shows as `connector_policy_mismatch` on every foreign server until both sides have the same
+set: `MCP_SERVER_TRUSTED_CAS_FILE` reaches both.
+
+A connector on another host runs from the `deploy/` directory of its repository (the servers package has it). Set
+`MCP_CONNECTOR_URL=https://<host>:8443` in `.env`, with a certificate the gateway trusts (`MCP_SERVER_TRUSTED_CAS_FILE`, or public CAs and
+`certs/company-ca.crt`, which the JVM store of the gateway holds), and do not use `connector.yaml`. The connector host reaches
+`https://<domain>` for the gateway's keys and opens 8443 to the platform host only.
+
+Exactly one connector runs: its configuration, sessions and one-time token ids live in its memory. After a restart the gateway pushes the
+configuration again within a minute.
+
+To check the connector:
+
+- `docker compose ps mcp-connector` shows `healthy` (the health check is an open TCP port 8443 inside the container).
+- Reachability from the `servers` network, the one the gateway uses (the gateway image has `bash`, not `curl`):
+
+    ```bash
+    docker compose exec gateway bash -c 'exec 3<>/dev/tcp/mcp-connector.internal/8443 && echo connector reachable'
+    ```
+
+    The connector's `/actuator/health` answers `{"status":"UP"}` over https (the only path without a token); to call it, use a
+    container that has `curl` and is attached to the `servers` network, with `certs/company-ca.crt` as the CA.
+- Nothing is pushed until a foreign server exists. Add one in the portal, then read `docker compose logs gateway mcp-connector`. The
+  connector logs `event=catalog_built serverId=<id> version=... tools=<n>` (or `event=catalog_build_failed serverId=<id> reason=...`)
+  once it has taken the configuration and read the tools of the foreign server. The gateway logs only failures: `the configuration of
+  <id> not sent to the connector (POST): ...` when the connector is unreachable or the certificate is not trusted, and `the
+  configuration of <id> was answered with <status> by the connector (POST)` when it refuses. No such line after adding a server, and
+  `catalog_built` in the connector log, means the push worked.
+
+## Configuration of gateway 3.0.0
+
+Set in `.env` (`platform.env` lists them). The defaults keep the behaviour of gateway 2.x: an upgrade changes nothing until an
+administrator changes the security settings in the portal (a fresh OTP, audited).
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MCP_DEPLOYMENT_PROFILE` | `enterprise` | `enterprise` or `cloud`; anything else stops the gateway. Leave it. |
+| `MCP_ADMIN_MFA_MAX_AGE_CAP` | `300` | Upper bound, 300 to 900 seconds, of the window of a fresh login for administrative operations. 300 is the fixed value of 2.x. |
+| `MCP_CONFIRMATION_FLOOR` | not set | Set, it is the lowest confirmation level (`none`, `destructive`, `writes`) an administrator can write. Not set, the starting floor is `writes` and an administrator may lower it. |
+| `MCP_CONFIRMATION_DEFAULT` | not set | Starting level of users who chose nothing; `writes` as in 2.x (a code for every UPDATE and DESTRUCTIVE call). |
+| `MCP_CONFIRMATION_USER_CHOICE` | not set | `false` forbids the administrator to let users pick their own level. Not set, the choice starts off and the administrator may switch it on. |
+| `MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED` | not set | `false` forbids the automatic approval of a change that touches only `title` or `description`. It starts off either way: a description is read by the model, so check what you allow. |
+| `MCP_BROKER_CONTRACTS_VERSION` | `8.0.0` | The contracts version of the broker of this bundle. Empty: autonomous agents get no tool that needs a credential. |
+| `MCP_CONNECTOR_URL` | empty (set by `connector.yaml`) | Address of the connector; see Foreign MCP servers. |
+
+To keep the lock of 2.x against an administrator as well, set `MCP_CONFIRMATION_FLOOR=writes`, `MCP_CONFIRMATION_USER_CHOICE=false` and
+`MCP_DESCRIPTION_AUTO_ACCEPT_ALLOWED=false`. A wrong value stops the gateway at start and its log names the refused setting. The portal and the broker read none of these.
+
+## External identity provider
+
+Users can sign in with an account of your OpenID Connect (or SAML) identity provider, brokered by the bundled Keycloak. Keycloak itself
+calls the provider's token and JWKS endpoints, so it needs a route to them (it is on the `egress` network) and, when the provider's
+certificate comes from your company CA, the CA in `certs/company-ca.crt`: `init` writes it for Keycloak next to the other trust stores,
+and Keycloak trusts it in addition to the public CAs. After adding or changing `company-ca.crt` run `docker compose up -d`, then the
+`docker compose restart keycloak` that `init` prints.
+
+1. At the provider, register a client for Keycloak with the redirect URI `https://<domain>/auth/realms/mcp/broker/<alias>/endpoint`
+   (`<alias>` is the alias you give the provider in Keycloak). Note the client id and, for a confidential client, the secret. Release the
+   scopes `openid profile email` and these claims: a stable subject (`sub`, never changing for a person), the user name, and the group
+   names.
+2. In the console of the realm `mcp`, Identity providers, add an OpenID Connect provider with that alias, the provider's discovery
+   URL, the client id and secret, PKCE S256 and sync mode `force` (so group changes at the provider reach the next login). Add a
+   username mapper from the provider's user name claim (for example `preferred_username` or the UPN).
+3. Groups must reach the Keycloak token as `mcp-<system>-read` and so on (see Users and the two authenticators). Add one
+   Advanced Claim to Group mapper per group: claim `groups`, the exact group name at the provider, the realm group it becomes. A
+   provider group without a mapper never reaches the token.
+4. First login: a flow with only "Create User If Unique" creates the user without a review page. A local account with the same
+   user name or e-mail is not taken over; that login is refused until you remove or rename the local account.
+5. Administration needs a token with `acr=mfa`, and Keycloak does not count the provider's second factor. Create a post login flow
+   with a conditional sub-flow ("Condition - Level of Authentication", level 2, max age 0) holding "OTP Form" as required, and set
+   it as the provider's Post login flow. Without it a user who signed in through the provider can never approve or change
+   anything. With it the first login enrolls an OTP in Keycloak, and every fresh confirmation asks for the provider's sign-in and
+   then the Keycloak OTP.
+6. Leaving the company: disabling the account at the provider stops new logins, but the user in the realm stays enabled and a
+   refresh token keeps working. Disable or remove the user in the realm `mcp` as well.
+
+Checked on 2026-12-11 against a Keycloak 26.8.1 standing in for the company provider (own CA, OpenID Connect); a real ADFS or Entra
+ID may name its claims differently.
+
+The Helm chart does not deploy Keycloak; see charts/mcp-platform/README.md.
+
 ## Certificates
 
 - nginx: yours (`certs/`). After renewing it run `docker compose up -d` (init copies it) and `docker compose restart nginx`.
@@ -359,11 +470,54 @@ gateway has its route out through the `egress` network.
   makes a certificate again when it expires within 30 days (see the next point on restarting). Replacing the CA itself means deleting
   `pki/` in the `secrets` volume. MCP servers have no certificate from this CA.
 - `company-ca.crt` also goes into the JVM trust store of the gateway, broker and portal, and into the broker's outbound trust store,
-  so that systems behind the broker with a company certificate (GitLab, Jira...) work. The broker accepts client certificates only
+  so that systems behind the broker with a company certificate (GitLab, Jira...) work. Keycloak gets it as a PEM file, for an external identity provider. The broker accepts client certificates only
   from the internal CA: that store is a separate one.
 - `init` replaces certificates and trust stores on a running installation without restarting anything. When it does, it ends with
   `warn  certificates or trust stores changed` and the `docker compose restart` command for the services that still use the old
   ones.
+
+### Certificate with openssl
+
+When mkcert is not available (an offline host) and the company has no CA, make one with `openssl`. The name must be in
+`subjectAltName`: `init` rejects a certificate that names the domain only in the subject. Set `D` to `MCP_DOMAIN`; run in the bundle
+directory, with `certs/` existing:
+
+```bash
+D=mcp.corp.test
+openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -subj "/CN=Company CA" -keyout ca.key -out certs/company-ca.crt \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey rsa:2048 -nodes -subj "/CN=$D" -keyout certs/tls.key -out tls.csr
+printf 'subjectAltName=DNS:%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' "$D" > tls.ext
+openssl x509 -req -in tls.csr -CA certs/company-ca.crt -CAkey ca.key -CAcreateserial -days 825 -extfile tls.ext -out certs/tls.crt
+openssl x509 -in certs/tls.crt -noout -checkhost "$D"
+```
+
+The last command prints `Hostname ... does match certificate`. `certs/company-ca.crt` is the CA for `init`; give the same file to every
+client that must trust the platform (browsers, `NODE_EXTRA_CA_CERTS` for Claude Code). Keep `ca.key` out of `certs/` and private. For
+an IP address instead of a name use `IP:<address>` in `subjectAltName`.
+
+## Docker networks
+
+The project creates 9 networks (`public`, `edge`, `secrets`, `servers`, `keycloak-stores`, `gateway-stores`, `broker-stores`, `egress` and
+Compose's `default`), 10 with `connector.yaml` (`connector-egress`). Docker takes a /16 or /20 from its default pools for each; a host with
+many projects can run out (`all predefined address pools have been fully subnetted`). Either widen the pools in
+`/etc/docker/daemon.json` (`"default-address-pools": [{"base": "10.200.0.0/16", "size": 24}]`, then restart Docker), or give the
+networks that fail explicit subnets in an override file that you add to `COMPOSE_FILE` (`p3-pools.yaml`, at the end):
+
+```yaml
+networks:
+  servers:
+    ipam:
+      config:
+        - subnet: 10.213.1.0/24
+  connector-egress:
+    ipam:
+      config:
+        - subnet: 10.213.2.0/24
+```
+
+Pick ranges that nothing else on the host or in your company network uses. A network that exists already keeps its old subnet: run
+`docker compose down` first. List the pools in use with `docker network ls` and `docker network inspect`.
 
 ## OpenBao after a restart
 
@@ -456,6 +610,36 @@ Images loaded with `docker load` (the packages of `mcp-platform-offline`) keep t
 to pull them. `compose.offline.yaml` names the same images by tag only; add `COMPOSE_FILE=compose.yaml:compose.offline.yaml` to `.env`
 (separator `;` on Windows). The file also sets `pull_policy: never`, so an image that was not loaded is an error (run the load script of the package) and
 never a pull by tag. Integrity in this flow comes from `SHA256SUMS` of the image files, which `load-images` checks before loading.
+
+The defaults of this checkout are the images of the 3.0.0 wave built as `3.0.0-SNAPSHOT` for a test: they exist only on the machine that
+built them and in the offline packages, not on `ghcr.io`, and they carry no digest. Compose never pulls them (`pull_policy: never`
+in their services, and `scripts/check-image-pins.sh` fails on a SNAPSHOT without it), so a missing image is an error: load the packages first.
+The Helm chart stays on the last released, digest-pinned versions and refuses a version without a digest. The release replaces the
+SNAPSHOT tags with released versions pinned by digest (`scripts/pin-images.sh`).
+
+## Upgrade from 2.x
+
+From gateway 2.1, broker 2.2, portal 2.2 to the 3.0.0 wave. Do the steps in this order; between them the platform keeps working.
+
+1. Back up (Backup above): at least `gateway-postgres`, `broker-postgres` and the `secrets` volume. The gateway migrates its database
+   at the first start and there is no way back but the dump.
+2. Put the new bundle in place, set the image versions if you do not take the defaults, and `docker compose pull` (or load the
+   packages). Then `docker compose up -d --force-recreate openbao-unseal`, as in Upgrade.
+3. Broker and gateway first: `docker compose up -d mcp-credential-broker gateway-init gateway`. The broker has no new setting; its
+   migration (`V13`) runs by itself. The gateway runs Flyway migrations `V19` to `V22` at the start: server connection options, foreign
+   servers, the security settings and the confirmation levels. They add tables and columns and change no row, so existing servers, approvals
+   and policies stay. Watch `docker compose logs gateway` until it is healthy. The new settings (Configuration of gateway 3.0.0) default to
+   the behaviour of 2.x.
+4. Connector, when you use foreign servers: Foreign MCP servers above. A connector of an earlier version (an adapter, one container per
+   foreign server) keeps working until you take its server over: add it again in the portal as a foreign server with `adoptServer`, approve the
+   connection, and stop the old container.
+5. Portal: `docker compose up -d portal`. Never the portal before the gateway and the broker.
+6. MCP servers last (the servers package, or `servers.yaml`): `docker compose up -d` in each deploy directory. A 3.0.0 server needs the
+   gateway 3.0.0, which is why it comes last; no server setting changed.
+
+After the upgrade: agents (autonomous clients) are refused at every server until an administrator lists their client in
+`allowedAgentClients` of that server's policy data (Administration, Servers), and a tool of a foreign server is approved with a risk
+class of its own. Nothing else asks for action.
 
 ## After a host restart
 

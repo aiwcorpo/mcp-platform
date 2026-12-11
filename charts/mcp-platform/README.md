@@ -34,6 +34,9 @@ Names below are the values of `values.yaml`; each is documented there, together 
 1. DNS name and TLS certificate for it (`global.publicOrigin`, `global.publicDomain`, a `kubernetes.io/tls` Secret in `nginx.tlsSecretName`).
 2. Keycloak with the realm of `keycloak/realm-mcp.json`: its http listener for nginx (`keycloak.host`, `keycloak.httpPort`; relative path
    `/auth`, `KC_HOSTNAME=<publicOrigin>/auth`) and its https listener for the components (`keycloak.internalBaseUrl`).
+   For an external identity provider (README, External identity provider) this Keycloak needs a route to the provider's token and JWKS
+   endpoints and its company CA: the chart has no Keycloak pod and no egress policy, so allow the egress in the namespace of your
+   Keycloak and set `KC_TRUSTSTORE_PATHS` there to a PEM file with the company CA (the JVM's public CAs stay trusted).
 3. PostgreSQL databases and users for the gateway and the broker, Redis for each (`postgresql.*`, `redis.*`). The gateway's Redis needs a
    replica that confirms writes (`MCP_REDIS_WAIT_REPLICAS=1`); the gateway does not start without it.
 4. OpenBao with the broker's policy and AppRole (`openbao.addr`; its CA in the broker's trust stores).
