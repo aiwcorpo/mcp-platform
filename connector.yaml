@@ -1,6 +1,7 @@
 # The connector of foreign MCP servers inside this Docker. Add it to .env:
 #   COMPOSE_FILE=compose.yaml:connector.yaml
-# (with servers.example.yaml too: compose.yaml:connector.yaml:servers.yaml; the separator is ';' on Windows).
+# Offline install: compose.yaml:compose.offline.yaml:connector.yaml. With servers.example.yaml too: add :servers.yaml at the end.
+# The separator is ';' on Windows.
 #
 #   gateway --https, internal JWT--> mcp-connector (certificate of the internal CA) --> foreign MCP server
 #
@@ -13,7 +14,8 @@
 # server entry cannot lead to the broker, Keycloak or OpenBao over a shared network.
 
 services:
-  # Only the address changes: it is in the gateway's environment anchor (compose.yaml), and gateway-init checks the same settings.
+  # Only the address changes: it is in the gateway's environment anchor (compose.yaml). gateway-init prints no line about it; see
+  # README, Foreign MCP servers, for how to check the connector.
   gateway-init:
     environment:
       MCP_CONNECTOR_URL: ${MCP_CONNECTOR_URL:-https://mcp-connector.internal:8443}
