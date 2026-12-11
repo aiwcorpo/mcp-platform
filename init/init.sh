@@ -250,6 +250,9 @@ bootstrap() {
   issue_cert mcp-credential-broker serverAuth "DNS:mcp-credential-broker.internal,DNS:mcp-credential-broker" 100:101 "$gw/mcp-credential-broker" mcp-credential-broker
   issue_cert mcp-portal-bff clientAuth "" 10001:10001 "$gw/mcp-portal-bff" portal
   issue_cert keycloak serverAuth "DNS:keycloak.internal,DNS:keycloak,DNS:localhost,IP:127.0.0.1" 1000:0 "$gw/keycloak" keycloak
+  # Issued on every install, used only when connector.yaml runs the connector; a certificate that nobody mounts changes nothing.
+  # The connector image runs as 10001:10001, like the portal.
+  issue_cert mcp-connector serverAuth "DNS:mcp-connector.internal,DNS:mcp-connector" 10001:10001 "$gw/mcp-connector" mcp-connector
   issue_cert openbao serverAuth "DNS:openbao.internal,DNS:openbao,DNS:localhost,IP:127.0.0.1" 100:1000 "$gw/openbao" openbao
 
   # Per consumer, mounted read-only by that service only.

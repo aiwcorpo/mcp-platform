@@ -14,6 +14,9 @@ docker compose -p mcp-platform-verify --env-file "$envfile" -f compose.yaml conf
 echo "compose.yaml with servers.example.yaml"
 docker compose -p mcp-platform-verify --env-file "$envfile" -f compose.yaml -f servers.example.yaml config -q
 
+echo "compose.yaml with connector.yaml"
+docker compose -p mcp-platform-verify --env-file "$envfile" -f compose.yaml -f connector.yaml config -q
+
 echo "required variables"
 # Without MCP_DOMAIN the render must fail: the check that nobody starts the bundle with an empty domain.
 printf 'MCP_GITLAB_URL=https://gitlab.corp.test\n' > "$envfile"
