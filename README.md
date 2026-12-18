@@ -1,5 +1,7 @@
 # MCP Platform
 
+MCP Platform is a free, open-source (Apache-2.0) MCP gateway with an MCP portal and a per-user token vault, built by [CorpoAgents](https://corpoagents.com/en/products/mcp-platform). Product page: [corpoagents.com](https://corpoagents.com/en/products/mcp-platform) (in Polish: [aiwcorpo.pl](https://aiwcorpo.pl/produkty/mcp-platform)). Documentation: [mcp.aiwcorpo.pl](https://mcp.aiwcorpo.pl/).
+
 A self-hosted MCP gateway for a company. Claude Code and other MCP clients use one address, `https://<domain>/mcp`. Every user
 signs in with their own account and an OTP, and the gateway calls the systems behind it with that user's credentials: a personal
 token, OAuth, token exchange or a service account, kept in OpenBao by the credential broker. An administrator approves each tool
@@ -8,8 +10,6 @@ single tool with a kill switch. Destructive tools wait for a code from the user'
 audit log.
 
 ![The portal: the servers of one user, the sign-in each needs, its tools with the groups that may call them](docs/portal-servers.png)
-
-Documentation: [mcp.aiwcorpo.pl](https://mcp.aiwcorpo.pl/).
 
 | Repository | What |
 | --- | --- |
