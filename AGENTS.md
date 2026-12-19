@@ -3,7 +3,7 @@
 mcp-platform is the Docker Compose bundle that runs the whole [MCP Platform](https://github.com/aiwcorpo/mcp-platform) on
 one host: nginx, Keycloak, OpenBao, the gateway, the credential broker and the portal, each with its PostgreSQL or Redis.
 It holds no application code and no test suite; the components and their contracts live in their own repositories (table
-in README). `mcp-platform-offline` packages the images this file names. Operator docs: [README.md](README.md).
+in README). `mcp-platform-offline` packages the images this file names. README is the product page and quick start; the operator manual is [docs/operations.md](docs/operations.md).
 
 ## Checks
 
@@ -58,8 +58,9 @@ on this machine. `down -v` deletes all platform data.
   reachable by the broker only. The broker's client trust store holds only the internal CA; `company-ca.crt` goes to its
   outbound store and the JVM trust stores.
 - Changes to the OpenBao policies (`init/init.sh`) or `openbao/` need a person's review before merge.
-- `keycloak/realm-mcp.json` does not reach existing installations; say in README how an operator applies a change by hand.
-- README is the operator manual: update it in the same commit when a variable, a service, a port or a step changes.
+- `keycloak/realm-mcp.json` does not reach existing installations; say in `docs/operations.md` how an operator applies a change by hand.
+- `docs/operations.md` is the operator manual: update it in the same commit when a variable, a service, a port or a step changes.
+  The README quick start too, when the change touches it.
 
 ## Boundaries
 
