@@ -5,6 +5,9 @@ The bundle follows SemVer; its version is the tag of this repository, and the im
 
 ## Unreleased
 
+- README rewritten as the product page: what the platform does, why, use cases, an architecture diagram, a quick start that
+  starts with `git clone` and lists every prerequisite, the MCP endpoint, components and their versions. The operator manual moved
+  unchanged to `docs/operations.md`. The link to `mcp-server-adapter` now points to its new name, `mcp-connector`.
 - New, unreleased: the Helm chart `charts/mcp-platform` (version 0.1.0) runs the gateway with a HorizontalPodAutoscaler, the credential
   broker, the portal and nginx on Kubernetes, with PostgreSQL, Redis, Keycloak and OpenBao supplied by the operator and every secret
   referenced by name. It carries the image versions of `compose.yaml`; `scripts/check-chart.sh`, part of `scripts/verify.sh`, fails when

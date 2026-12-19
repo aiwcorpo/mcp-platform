@@ -1,14 +1,14 @@
 # Contributing
 
-Changes go through a pull request. The repository holds the Compose bundle only (no application code): the components and their
-contracts live in the repositories listed in the README.
+Changes go through a pull request. This repository is the platform: the Compose bundle, the Helm chart and the setup scripts that
+run every component together. The component code and the contracts live in the repositories listed in the README.
 
 - Interfaces follow `mcp-contracts` (`openapi/`, `schemas/`, `test-vectors/`). A change of what the gateway, the broker, the portal
   or a server exchange (a claim, a scope, a header, a policy name) is made there first (`CONTRACT_CHANGES.md`) and in the component;
   this repository only follows it, with a new default version or a changed setting.
 - Commits: English subject up to 72 characters in the imperative mood, a body that says what changed and why. One change per PR.
 - User-visible changes (a variable, a service, a port, a step, a default version) go under `## Unreleased` in `CHANGELOG.md` and into
-  the README in the same commit.
+  `docs/operations.md` (the operator manual) in the same commit.
 - Changes to the OpenBao policies (`init/init.sh`) or `openbao/` need a person's review before merge.
 - Never commit `.env`, anything from `certs/`, generated passwords, tokens or keys, internal host names or IP addresses. Examples use
   `mcp.corp.test` and dummy values.
